@@ -22,7 +22,7 @@ jobs:
 
       - name: Install Kaggle CLI and merge dependencies
         run: |
-          pip install --quiet --upgrade kaggle numpy pandas matplotlib astropy
+          pip install --quiet --upgrade kaggle six numpy pandas matplotlib astropy
 
       - name: Configure Kaggle credentials
         env:
@@ -43,6 +43,7 @@ jobs:
           if [[ "$TOKEN" == KGAT_* ]]; then
             printf '%s\n' "$TOKEN" > ~/.kaggle/access_token
             chmod 600 ~/.kaggle/access_token
+            export KAGGLE_API_TOKEN="$TOKEN"
             echo "KAGGLE_API_TOKEN=$TOKEN" >> "$GITHUB_ENV"
           else
             python - <<'PY'
@@ -57,6 +58,7 @@ jobs:
           os.chmod(p, 0o600)
           PY
           fi
+          kaggle --version
 
       - name: Render Kaggle metadata with username
         env:
