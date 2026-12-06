@@ -1,0 +1,21 @@
+# Python virtual environments
+.venv/
+tess_env/
+venv/
+env/
+
+# Python, pytest, and matplotlib caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mplconfig/
+
+# TESS pipeline outputs, downloaded MAST FITS files, and caches
+tess_results/
+*.fits
+*.fit
+
+# OS artifacts
+.DS_Store
+Thumbs.db
