@@ -161,12 +161,25 @@ def _run_quick_injection_test():
     )
 
 
+def _parse_shard_spec(spec):
+    """Parse --shard 'INDEX/TOTAL' (0-based INDEX) into (shard_index, shard_total)."""
+    parts = str(spec).strip().split("/")
+    if len(parts) != 2:
+        raise ValueError(f"Invalid --shard '{spec}'. Expected INDEX/TOTAL (e.g. 0/4).")
+    idx, total = int(parts[0]), int(parts[1])
+    if total < 1 or idx < 0 or idx >= total:
+        raise ValueError(f"Invalid --shard '{spec}'. Must satisfy 0 <= INDEX < TOTAL and TOTAL >= 1.")
+    return idx, total
+
+
 def _parse_args():
     parser = argparse.ArgumentParser(description="TESS Exoplanet Hunter v2.0")
     parser.add_argument("--preset", choices=sorted(SURVEY_PRESETS.keys()), default=None,
                         help="Target selection survey preset")
     parser.add_argument("--max-stars", type=int, default=None,
                         help="Maximum number of stars to analyze in this run")
+    parser.add_argument("--shard", type=str, default=None,
+                        help="Deterministic TIC shard INDEX/TOTAL (e.g. 0/4) for overlap-free parallel runs")
     parser.add_argument("--tics", type=int, nargs="+", default=None,
                         help="Analyze specific TIC ID(s) directly instead of querying a catalog pool")
     parser.add_argument("--allow-known", action="store_true",
@@ -197,6 +210,10 @@ def main():
         overrides["output_dir"] = os.path.abspath(args.out_dir)
     if args.max_stars is not None:
         overrides["max_candidate_stars"] = int(args.max_stars)
+    if args.shard:
+        shard_idx, shard_total = _parse_shard_spec(args.shard)
+        overrides["shard_index"] = shard_idx
+        overrides["shard_total"] = shard_total
     if args.reanalyze_previous:
         overrides["skip_previously_analyzed"] = False
     if args.tls_full:

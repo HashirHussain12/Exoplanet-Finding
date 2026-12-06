@@ -500,11 +500,23 @@ def _pool_cache_path(config, criteria):
     return os.path.join(cache_dir, f"tic_pool_{digest}.csv")
 
 
+def _apply_shard_filter(df, shard_index=0, shard_total=1):
+    """Deterministically partition targets by TIC ID modulo shard_total for overlap-free parallel runs."""
+    if df.empty or int(shard_total) <= 1:
+        return df
+    total = int(shard_total)
+    idx = int(shard_index)
+    if idx < 0 or idx >= total:
+        raise ValueError(f"Invalid shard ({idx}/{total}): shard_index must satisfy 0 <= index < total.")
+    mask = (df["ID"].astype(int) % total) == idx
+    return df[mask].reset_index(drop=True)
+
+
 def find_fresh_targets(config, known_db, analyzed_ids):
     """
     Pull candidate stars from local pool cache or MAST TIC, remove known planets/TOIs/EBs
-    and previously analyzed TICs, and widen criteria within physical bounds up to
-    max_widen_attempts if too few remain.
+    and previously analyzed TICs, apply optional deterministic TIC sharding, and widen
+    criteria within physical bounds up to max_widen_attempts if too few remain.
     """
     criteria = dict(config["star_criteria"])
     max_attempts = int(config.get("max_widen_attempts", 4))
@@ -512,6 +524,10 @@ def find_fresh_targets(config, known_db, analyzed_ids):
     min_abs_eclat = config.get("min_abs_eclat")
     timeout_sec = config.get("search_timeout_sec", 180)
     needed = int(config["max_candidate_stars"])
+    shard_index = int(config.get("shard_index", 0) or 0)
+    shard_total = int(config.get("shard_total", 1) or 1)
+    if shard_total < 1 or shard_index < 0 or shard_index >= shard_total:
+        raise ValueError(f"Invalid shard configuration ({shard_index}/{shard_total}).")
 
     # Fast local cache check (instant 0.02s on repeat runs)
     cache_path = _pool_cache_path(config, criteria)
@@ -522,17 +538,22 @@ def find_fresh_targets(config, known_db, analyzed_ids):
                 cached_pool = pd.read_csv(cache_path)
                 cached_fresh = filter_new_targets(cached_pool, known_db)
                 cached_fresh = cached_fresh[~cached_fresh["ID"].isin(analyzed_ids)].reset_index(drop=True)
+                cached_fresh = _apply_shard_filter(cached_fresh, shard_index, shard_total)
                 if len(cached_fresh) >= needed:
                     log.info(f"Using cached TIC target pool ({len(cached_fresh)} fresh targets available in {os.path.basename(cache_path)}).")
                     return cached_fresh
         except Exception as e:
             log.debug(f"TIC pool cache read skipped ({e})")
 
+    pool_query_size = int(config["catalog_pool_size"])
+    if shard_total > 1:
+        pool_query_size = min(800, max(pool_query_size, needed * shard_total * 2))
+
     attempt = 0
     while True:
         pool = find_candidate_stars(
             criteria,
-            max_stars=config["catalog_pool_size"],
+            max_stars=pool_query_size,
             sort_by=config.get("sort_catalog_by", "Tmag"),
             max_contratio=max_contratio,
             min_abs_eclat=min_abs_eclat,
@@ -546,6 +567,7 @@ def find_fresh_targets(config, known_db, analyzed_ids):
 
         pool = filter_new_targets(pool, known_db)
         pool = pool[~pool["ID"].isin(analyzed_ids)].reset_index(drop=True)
+        pool = _apply_shard_filter(pool, shard_index, shard_total)
 
         if len(pool) >= needed or attempt >= max_attempts:
             return pool

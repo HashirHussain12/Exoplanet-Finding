@@ -7,13 +7,15 @@ import shutil
 import numpy as np
 import pandas as pd
 
+from hunter.catalog import _apply_shard_filter
 from hunter.config import build_config
 from hunter.pipeline import analyze_preprocessed_star
 from hunter.preprocess import clean_and_detrend_lightcurves
 from hunter.reporting import generate_discovery_dashboard
 from hunter.single_transit import search_single_transits
 from hunter.transit_search import run_keplerian_bls, run_tls_candidate_search
-from tess_exoplanet_hunter import update_master_summary
+from kaggle.merge_state import merge_directories
+from tess_exoplanet_hunter import _parse_shard_spec, update_master_summary
 
 
 def _make_sector_arrays(t_start, t_end, cadence_min=2.0, noise_ppm=450.0, rot_p=8.2, rot_amp=0.0012, seed=0):
@@ -242,3 +244,57 @@ def test_single_sector_tls_boundary_and_dashboard_compat(tmp_path):
         assert os.path.exists(dash_path)
         dash_html = open(dash_path, "r", encoding="utf-8").read()
         assert '"TIC": 900005' in dash_html
+
+
+def test_deterministic_sharding_non_overlapping():
+    """Test 6: Shards 0/4..3/4 partition any TIC pool with zero overlap and full coverage."""
+    assert _parse_shard_spec("2/4") == (2, 4)
+    tic_ids = list(range(100000, 100040))
+    df = pd.DataFrame({"ID": tic_ids, "Tmag": [10.5] * len(tic_ids)})
+
+    seen_sets = []
+    for idx in range(4):
+        part = _apply_shard_filter(df, shard_index=idx, shard_total=4)
+        ids = set(part["ID"].astype(int))
+        assert len(ids) == 10
+        seen_sets.append(ids)
+
+    # Pairwise disjoint and union equals full pool
+    for i in range(4):
+        for j in range(i + 1, 4):
+            assert seen_sets[i].isdisjoint(seen_sets[j])
+    assert set().union(*seen_sets) == set(tic_ids)
+
+
+def test_kaggle_merge_state_preserves_seed_and_deduplicates(tmp_path):
+    """Test 7: merge_directories unions analyzed TICs and deduplicates worker summaries."""
+    import json
+
+    seed_dir = tmp_path / "seed"
+    w0_dir = tmp_path / "worker_0" / "tess_results"
+    w1_dir = tmp_path / "worker_1" / "tess_results"
+    out_dir = tmp_path / "merged"
+    for d in (seed_dir, w0_dir, w1_dir):
+        d.mkdir(parents=True)
+
+    (seed_dir / "analyzed_tics.json").write_text(json.dumps([1001, 1002]), encoding="utf-8")
+    pd.DataFrame([
+        {"TIC": 1001, "candidate_index": 1, "disposition": "SUBTHRESHOLD_NO_SIGNAL", "discovery_score": 15.0},
+    ]).to_csv(seed_dir / "search_summary_all.csv", index=False)
+
+    (w0_dir / "analyzed_tics.json").write_text(json.dumps([1001, 1004]), encoding="utf-8")
+    pd.DataFrame([
+        {"TIC": 1004, "candidate_index": 1, "disposition": "TIER_1_STRONG_CANDIDATE", "discovery_score": 88.0, "sde": 11.2, "period_d": 4.5},
+    ]).to_csv(w0_dir / "search_summary_all.csv", index=False)
+
+    (w1_dir / "analyzed_tics.json").write_text(json.dumps([1002, 1005]), encoding="utf-8")
+    pd.DataFrame([
+        {"TIC": 1005, "candidate_index": 1, "disposition": "TIER_2_PROMISING_CANDIDATE", "discovery_score": 65.0, "sde": 8.1, "period_d": 9.2},
+    ]).to_csv(w1_dir / "search_summary_all.csv", index=False)
+
+    tics, merged_df = merge_directories([seed_dir, tmp_path / "worker_0", tmp_path / "worker_1"], out_dir, rebuild_dashboard=True)
+    assert tics == [1001, 1002, 1004, 1005]
+    assert set(merged_df["TIC"].astype(int)) == {1001, 1004, 1005}
+    assert (out_dir / "analyzed_tics.json").exists()
+    assert (out_dir / "search_summary_all.csv").exists()
+    assert (out_dir / "discovery_dashboard.html").exists()

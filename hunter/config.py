@@ -89,6 +89,8 @@ DEFAULT_CONFIG = {
     "catalog_pool_size": 500,
     "sort_catalog_by": "Tmag",
     "skip_previously_analyzed": True,
+    "shard_index": 0,
+    "shard_total": 1,
     "max_widen_attempts": 4,
     "widen_step_fraction": 0.25,
     "use_priority_ranking": True,

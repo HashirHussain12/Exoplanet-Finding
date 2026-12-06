@@ -487,7 +487,8 @@ def generate_discovery_dashboard(outdir, master_df):
     else:
         df = master_df.copy()
         if "discovery_score" in df.columns:
-            df = df.sort_values(by=["discovery_score", "tls_sde" if "tls_sde" in df.columns else "bls_power"], ascending=False, na_position="last")
+            sort_cols = [c for c in ("discovery_score", "tls_sde", "sde", "bls_power") if c in df.columns]
+            df = df.sort_values(by=sort_cols, ascending=False, na_position="last")
         rows = json_safe(df.to_dict(orient="records"))
 
     total_stars = len({r.get("TIC") for r in rows if r.get("TIC") is not None})

@@ -1,0 +1,122 @@
+name: Kaggle Parallel TESS Exoplanet Scan
+
+on:
+  schedule:
+    # Run every 12 hours automatically
+    - cron: "0 */12 * * *"
+  workflow_dispatch:
+
+jobs:
+  sync-and-launch-kaggle-workers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Kaggle CLI and merge dependencies
+        run: |
+          pip install --quiet --upgrade kaggle numpy pandas matplotlib astropy
+
+      - name: Configure Kaggle credentials
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+        run: |
+          if [ -z "$KAGGLE_USERNAME" ]; then
+            echo "Missing KAGGLE_USERNAME repository secret."
+            exit 1
+          fi
+          TOKEN="${KAGGLE_API_TOKEN:-$KAGGLE_KEY}"
+          if [ -z "$TOKEN" ]; then
+            echo "Missing KAGGLE_API_TOKEN (or legacy KAGGLE_KEY) repository secret."
+            exit 1
+          fi
+          mkdir -p ~/.kaggle
+          if [[ "$TOKEN" == KGAT_* ]]; then
+            printf '%s\n' "$TOKEN" > ~/.kaggle/access_token
+            chmod 600 ~/.kaggle/access_token
+            echo "KAGGLE_API_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+          else
+            python - <<'PY'
+          import json, os
+          from pathlib import Path
+          creds = {
+              "username": os.environ["KAGGLE_USERNAME"],
+              "key": os.environ.get("KAGGLE_API_TOKEN") or os.environ.get("KAGGLE_KEY"),
+          }
+          p = Path.home() / ".kaggle" / "kaggle.json"
+          p.write_text(json.dumps(creds), encoding="utf-8")
+          os.chmod(p, 0o600)
+          PY
+          fi
+
+      - name: Render Kaggle metadata with username
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+        run: |
+          python kaggle/render_configs.py --username "$KAGGLE_USERNAME"
+
+      - name: Pull existing master state and worker outputs from Kaggle
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+        run: |
+          mkdir -p work/master_current work/worker_0 work/worker_1 work/worker_2 work/worker_3
+
+          kaggle datasets download -d "${KAGGLE_USERNAME}/tess-master-state" -p work/master_current --unzip || echo "Master dataset not created yet; will initialize from kaggle/seed_state."
+
+          for i in 0 1 2 3; do
+            kaggle kernels output "${KAGGLE_USERNAME}/tess-hunter-worker-${i}" -p "work/worker_${i}" || echo "No output yet for worker_${i}."
+          done
+
+      - name: Merge analyzed TICs and candidate results
+        run: |
+          python kaggle/merge_state.py \
+            --inputs kaggle/seed_state work/master_current work/worker_0 work/worker_1 work/worker_2 work/worker_3 \
+            --out-dir work/master_merged \
+            --rebuild-dashboard
+          cp kaggle/seed_state/dataset-metadata.json work/master_merged/dataset-metadata.json
+
+      - name: Publish updated master state dataset to Kaggle
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+        run: |
+          STAMP=$(date -u +"%Y-%m-%d %H:%M UTC")
+          if kaggle datasets status "${KAGGLE_USERNAME}/tess-master-state" >/dev/null 2>&1; then
+            kaggle datasets version -p work/master_merged -m "Auto-merge ${STAMP}" --dir-mode zip
+          else
+            kaggle datasets create -p work/master_merged --dir-mode zip
+          fi
+          echo "Waiting 15s for Kaggle dataset indexing..."
+          sleep 15
+
+      - name: Launch idle parallel Kaggle worker notebooks
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+        run: |
+          for i in 0 1 2 3; do
+            STATUS=$(kaggle kernels status "${KAGGLE_USERNAME}/tess-hunter-worker-${i}" 2>&1 || true)
+            echo "worker_${i} status: ${STATUS}"
+            if echo "${STATUS}" | grep -qiE "running|queued"; then
+              echo "Skipping worker_${i} because it is still running or queued."
+            else
+              kaggle kernels push -p "kaggle/workers/worker_${i}"
+            fi
+          done
+
+      - name: Upload merged results & dashboard artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tess-master-results
+          path: |
+            work/master_merged/analyzed_tics.json
+            work/master_merged/search_summary_all.csv
+            work/master_merged/discovery_dashboard.html
+          retention-days: 30
