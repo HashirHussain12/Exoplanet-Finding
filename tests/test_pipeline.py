@@ -292,9 +292,16 @@ def test_kaggle_merge_state_preserves_seed_and_deduplicates(tmp_path):
         {"TIC": 1005, "candidate_index": 1, "disposition": "TIER_2_PROMISING_CANDIDATE", "discovery_score": 65.0, "sde": 8.1, "period_d": 9.2},
     ]).to_csv(w1_dir / "search_summary_all.csv", index=False)
 
-    tics, merged_df = merge_directories([seed_dir, tmp_path / "worker_0", tmp_path / "worker_1"], out_dir, rebuild_dashboard=True)
+    tics, merged_df = merge_directories(
+        [seed_dir, tmp_path / "worker_0", tmp_path / "worker_1"],
+        out_dir,
+        rebuild_dashboard=True,
+        summary_md=True,
+    )
     assert tics == [1001, 1002, 1004, 1005]
     assert set(merged_df["TIC"].astype(int)) == {1001, 1004, 1005}
     assert (out_dir / "analyzed_tics.json").exists()
     assert (out_dir / "search_summary_all.csv").exists()
     assert (out_dir / "discovery_dashboard.html").exists()
+    md_text = (out_dir / "TOP_CANDIDATES.md").read_text(encoding="utf-8")
+    assert "1004" in md_text and "TIER_1_STRONG_CANDIDATE" in md_text

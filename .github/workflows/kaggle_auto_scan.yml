@@ -83,7 +83,9 @@ jobs:
           python kaggle/merge_state.py \
             --inputs kaggle/seed_state work/master_current work/worker_0 work/worker_1 work/worker_2 work/worker_3 \
             --out-dir work/master_merged \
-            --rebuild-dashboard
+            --rebuild-dashboard \
+            --summary-md
+          cat work/master_merged/TOP_CANDIDATES.md >> "$GITHUB_STEP_SUMMARY"
           cp kaggle/seed_state/dataset-metadata.json work/master_merged/dataset-metadata.json
 
       - name: Publish updated master state dataset to Kaggle
@@ -121,4 +123,5 @@ jobs:
             work/master_merged/analyzed_tics.json
             work/master_merged/search_summary_all.csv
             work/master_merged/discovery_dashboard.html
+            work/master_merged/TOP_CANDIDATES.md
           retention-days: 30
