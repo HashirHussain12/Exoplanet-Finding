@@ -186,6 +186,8 @@ def _parse_args():
                         help="Allow analyzing known TOIs/planets when --tics is supplied (validation mode)")
     parser.add_argument("--out-dir", type=str, default=None,
                         help="Output directory (defaults to ./tess_results)")
+    parser.add_argument("--mast-cache-dir", type=str, default=None,
+                        help="Optional separate directory for downloaded MAST FITS cache")
     parser.add_argument("--reanalyze-previous", action="store_true",
                         help="Do not skip TICs recorded in analyzed_tics.json")
     parser.add_argument("--tls-full", action="store_true",
@@ -208,6 +210,8 @@ def main():
     overrides = {}
     if args.out_dir:
         overrides["output_dir"] = os.path.abspath(args.out_dir)
+    if args.mast_cache_dir:
+        overrides["mast_cache_dir"] = os.path.abspath(args.mast_cache_dir)
     if args.max_stars is not None:
         overrides["max_candidate_stars"] = int(args.max_stars)
     if args.shard:
